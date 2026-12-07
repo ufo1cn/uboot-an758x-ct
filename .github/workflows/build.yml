@@ -1,0 +1,73 @@
+name: build-hg5585f-ct
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bc bison ca-certificates curl device-tree-compiler flex \
+            gcc-aarch64-linux-gnu gcc-arm-none-eabi libssl-dev \
+            python3 python3-pyelftools swig git
+
+      - name: Fetch Mbed TLS 3.4.1
+        run: |
+          curl -fL --retry 3 -o mbedtls.tar.gz \
+            https://github.com/Mbed-TLS/mbedtls/archive/refs/tags/v3.4.1.tar.gz
+          tar -xzf mbedtls.tar.gz
+          echo "MBEDTLS_DIR=$PWD/mbedtls-3.4.1" >> "$GITHUB_ENV"
+
+      - name: Build
+        env:
+          CROSS_COMPILE: aarch64-linux-gnu-
+          ARM32_CROSS_COMPILE: arm-none-eabi-
+          BUILD_JOBS: 4
+          AIROHA_SIGN_KEY: ${{ secrets.AIROHA_SIGN_KEY }}
+        run: sh ./build.sh hg5585f-ct
+
+      - name: Check size budgets
+        run: |
+          set -eu
+          d=output/hg5585f-ct
+          p=an7581-fiberhome-hg5585f-ct
+          fail=0
+          check() {
+            f="$1"; max="$2"; what="$3"
+            sz=$(wc -c < "$f")
+            printf '%-62s %8d / %8d  %s\n' "$(basename "$f")" "$sz" "$max" "$what"
+            if [ "$sz" -gt "$max" ]; then
+              echo "::error::$(basename "$f") is $sz bytes, over the $max limit"
+              fail=1
+            fi
+          }
+          check "$d/$p-u-boot.lzma" "$((0x7C000))" "BL33 lzma -> 0x80000 解压缓冲"
+          check "$d/$p-bl31-u-boot.fip" "$((0x7FFFF))" "FIP < 0x80000，避免压到解压缓冲"
+          check "$d/$p-preloader.bin" "$((0x20000))" "bl2 分区 4 个擦除块"
+          if [ -f "$d/$p-u-boot.bin" ]; then
+            check "$d/$p-u-boot.bin" "$((0x100000))" "BL33 解压后 <= BL33_LIMIT-BL33_BASE"
+          fi
+          exit "$fail"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: an7581-fiberhome-hg5585f-ct
+          path: |
+            output/hg5585f-ct/an7581-fiberhome-hg5585f-ct-preloader.bin
+            output/hg5585f-ct/an7581-fiberhome-hg5585f-ct-firstblock.bin
+            output/hg5585f-ct/an7581-fiberhome-hg5585f-ct-bl31-u-boot.fip
+            output/hg5585f-ct/an7581-fiberhome-hg5585f-ct-u-boot.dtb
+          if-no-files-found: error

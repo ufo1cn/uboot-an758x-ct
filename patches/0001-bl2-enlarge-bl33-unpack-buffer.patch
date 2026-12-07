@@ -1,0 +1,25 @@
+diff --git a/tf-a/plat/ecnt/en7523/include/platform_def.h b/tf-a/plat/ecnt/en7523/include/platform_def.h
+index 5988b9f..7bf5d89 100644
+--- a/tf-a/plat/ecnt/en7523/include/platform_def.h
++++ b/tf-a/plat/ecnt/en7523/include/platform_def.h
+@@ -216,9 +216,20 @@
+ #else
+ #define EN7523_IMAGE_BUF_OFFSET		(PLAT_ECNT_FIP_BASE + UL(0x80000))
+ #endif
++#if defined(TCSUPPORT_PARALLEL_NAND)
++/*
++ * On parallel NAND the BL33 in the FIP is LZMA-compressed U-Boot and the
++ * decoder needs the stream plus about 16 KiB of state.  0x58000 leaves no
++ * headroom for a U-Boot carrying the web recovery page; 0x80000 still ends
++ * below BL33_BASE.  Keep the FIP itself under 0x80000 so the window it is
++ * pre-loaded into does not overlap this buffer.
++ */
++#define EN7523_IMAGE_BUF_SIZE		UL(0x80000)
++#else
+ #define EN7523_IMAGE_BUF_SIZE		UL(0x58000)
+ #endif
+ #endif
++#endif
+ 
+ #ifdef TCSUPPORT_BL2_OPTIMIZATION
+ #ifdef IMAGE_BL21
