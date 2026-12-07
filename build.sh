@@ -21,9 +21,10 @@ head="$(git -C "$src" rev-parse HEAD)"
 echo "source commit: $head"
 [ "$head" = "$pin" ] || echo "warning: built $head, pinned $pin" >&2
 
-for p in patches/*.patch; do
+patch_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/patches"
+for p in "$patch_dir"/*.patch; do
 	[ -e "$p" ] || continue
-	echo "applying $p"
+	echo "applying $(basename "$p")"
 	git -C "$src" apply --verbose "$p"
 done
 
