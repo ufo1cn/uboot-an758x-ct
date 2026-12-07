@@ -53,6 +53,40 @@ FiberHome HG5585F-CT（Airoha AN7581，并口 NAND 256 MiB）的 bootloader 构�
 | 210 共享 bootmenu env 刷新 | 只取 `Makefile` 一行 + `files/` 里的源文件，env 侧没启用（pbs05 的 env 里没有 `web_uboot_envver`，这个 spy 自己会提前返回） |
 | 211 ramboot 识别 | 同上 |
 
+## 引导流程与救砖路径
+
+正常上电走的是 **UBI 的 `fip` 卷**，不是 raw `0x800` 偏移的 memmap 预读。判据在 `tf-a/plat/ecnt/en7523/ecnt_io_storage.c` 的 `plat_ecnt_io_setup()`：并口 NAND、非 eMMC、且不处于厂商升级模式时，`policies[FIP_IMAGE_ID]` 从 `fip_memmap_policy` 换成 `fip_ubi_policy`，串口会打一行 `FIP source: UBI volume`。
+
+BL33 的落点链条：
+
+- FIP loader 把压缩的 U-Boot 读进 `EN7523_IMAGE_BUF_OFFSET = 0x82000000`（补丁 0001 把这段抬到 `0x80000`）；
+- `image_decompress()` 解到 `image_base = BL33_BASE = 0x81E00000`，解压器工作区是"压缩数据尾部 → 缓冲末尾"，这就是 `0x80000` 一个字节都不能少的原因；
+- BL2 交 BL31，`bl31_plat_setup.c` 设 `bl33_ep_info.pc = BL33_BASE`，`jumparch64(BL33_BASE, ...)` 直接进 U-Boot，中间没有二次跳板。
+
+### XMODEM 只有三处入口，且都不带超时
+
+| 入口 | 触发条件 |
+|---|---|
+| `ecnt_bl1_setup.c` `bl1_plat_handle_pre_image_load()` | BL1，厂商升级模式且 FIP 预读失败 |
+| `ecnt_bl2_setup.c` `bl2_plat_preload_setup()` 升级分支 | BL2，升级模式且预读失败或 ToC 未带 BYPASS |
+| `ecnt_bl2_setup.c` `fip_preload_xmodem_recover()` | BL2，memmap 预读失败 / ToC 非法 / eMMC 的 BL31 FIP 读失败 |
+
+三处都是 `while (getc != 'x')` 死等，没有计时窗口，也不理会 `bootmenu_delay`。串口打出 `Press x to load BL31 + U-Boot FIP` 之后，不敲 `x` 就一直停在那里。
+
+真正的 3 秒是 U-Boot 里 `bootmenu_delay=3` 的菜单倒计时，属于 BL33 阶段，跟 BL2 的 XMODEM 无关，两者别混。
+
+### 救砖只有网页一条路
+
+正常启动走 UBI 卷，`plat_ecnt_fip_uses_ubi()` 为真时 BL2 直接跳过预读和 ToC 校验，**不会**走到 XMODEM。fip 卷读不出来（典型原因是 ECC 口径与 BL2 不一致）时表现为 `Failed to load image` 级失败，而不是提示按 x。所以能救回来的只有 BL33 里那套网页（`httpd`，复位键长按进入），这也是 `boot_recovery=httpd` 的意义。
+
+`ramboot` 的判据同理成立：闪存启动不会在 `0x81800000`（`PLAT_ECNT_FIP_BASE`）留下带 BL33 的 FIP，只有 XMODEM 送进来的才会，所以它敢"检测完就把首字清零"。
+
+### env 钩子
+
+网页用的 `web_uboot_write_bl2` / `web_uboot_format_ubi` / `web_uboot_write_fip` 在本板默认 env 里没有，这是有意的：`net/httpd.c` 每一项都带内置等价实现（`DEF_WRITE_BL2` 等），因为它必须能在一块"带着旧 ubootenv 卷"的板子上工作。`ubi_write_production` / `ubi_remove_rootfs` 本来就有。
+
+`web_uboot_envver` 同样**故意不设**：一旦设了，`files/arch/arm/mach-airoha/bootmenu-refresh.c` 那个 spy 就会开始按版本重新导入菜单变量。想让 `/check` 里那条 `envver` 提示变绿再考虑打开，打开前先确认编译进镜像的默认菜单就是你要的那份。
+
 ## 怎么跑
 
 Push 到 `main` 自动构建，或在 Actions 页手动 `Run workflow`。构建在 `ubuntu-24.04` 上跑，工具链 `aarch64-linux-gnu-` + `arm-none-eabi-`，Mbed TLS 用 3.4.1。
@@ -72,6 +106,6 @@ MBEDTLS_DIR=/path/to/mbedtls-3.4.1 sh ./build.sh hg5585f-ct
 1. ✅ 用 pbs05 原版跑通 HG5585F-CT 的 preloader + fip
 2. ✅ BL33 换成 Airoha Web U-Boot 的网页，BL2/BL31 仍是 pbs05 的（本仓库当前状态）
 3. ⬜ 给网页补 pbs05 独有的四项：清坏块标记、执行命令、回串口、取消传输
-4. ⬜ 上机验证：串口看 BL2 是否接受这个 FIP、网页 `/info` `/check` 是否读到正确的 MTD/UBI
+4. ⬜ 上机验证：串口看 BL2 是否接受这个 FIP、网页 `/info` `/check` 是否读到正确的 MTD/UBI；重点验一次"网页写 fip → 重启能起"，这是 BL2 那套 NAND 读与 BL33 的 Loong 驱动 ECC 口径唯一的实证点
 
 详见本地 `boot-merge/双boot功能并集方案.md`。

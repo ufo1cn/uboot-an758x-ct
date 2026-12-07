@@ -19,13 +19,18 @@
 #include <linux/types.h>
 
 /*
- * BL2 in the Airoha TF-A takes the BL31 + U-Boot FIP over XMODEM into its
- * memmap window (PLAT_ECNT_FIP_BASE, which CONFIG_SYS_LOAD_ADDR matches) and
- * boots it from there.  Booting off flash it reads the FIP out of the UBI
- * "fip" volume straight into place, and the window holds either nothing or,
- * on SPI NAND, a raw pre-load of the boot area -- whose FIP is the
- * preloader's own, with no BL33 in it.  So a FIP in the window carrying a
- * BL33 is one that came over the serial port.
+ * BL2 in the Airoha TF-A takes the BL31 + U-Boot FIP over XMODEM into
+ * PLAT_ECNT_FIP_BASE -- EN7523_MEM_BASE + 0x1800000, i.e. 0x81800000 on the
+ * 512 MiB parts -- and boots it from there.  The address is the platform's,
+ * not the board's: boards are free to point CONFIG_SYS_LOAD_ADDR somewhere
+ * else (this one loads to 0x90000000), and the window stays where TF-A put it.
+ *
+ * Booting off flash the window is left alone: the FIP comes out of the UBI
+ * "fip" volume through the image loader straight into the images' own load
+ * addresses (BL33 decompresses via EN7523_IMAGE_BUF_OFFSET), so what remains
+ * at the window is either nothing or, on SPI NAND, a raw pre-load of the boot
+ * area -- whose FIP is the preloader's own, with no BL33 in it.  So a FIP in
+ * the window carrying a BL33 is one that came over the serial port.
  */
 #define XMODEM_FIP		0x81800000UL
 #define XMODEM_FIP_MAX		0x7f800
