@@ -53,11 +53,11 @@ jobs:
               fail=1
             fi
           }
-          check "$d/$p-u-boot.lzma" "$((0x7C000))" "BL33 lzma -> 0x80000 解压缓冲"
+          check "$d/u-boot.lzma" "$((0x7C000))" "BL33 lzma -> 0x80000 解压缓冲"
           check "$d/$p-bl31-u-boot.fip" "$((0x7FFFF))" "FIP < 0x80000，避免压到解压缓冲"
           check "$d/$p-preloader.bin" "$((0x20000))" "bl2 分区 4 个擦除块"
-          if [ -f "$d/$p-u-boot.bin" ]; then
-            check "$d/$p-u-boot.bin" "$((0x100000))" "BL33 解压后 <= BL33_LIMIT-BL33_BASE"
+          if [ -f "$d/u-boot.bin" ]; then
+            check "$d/u-boot.bin" "$((0x100000))" "BL33 解压后 <= BL33_LIMIT-BL33_BASE"
           fi
           exit "$fail"
 
@@ -69,5 +69,5 @@ jobs:
             output/hg5585f-ct/an7581-fiberhome-hg5585f-ct-preloader.bin
             output/hg5585f-ct/an7581-fiberhome-hg5585f-ct-firstblock.bin
             output/hg5585f-ct/an7581-fiberhome-hg5585f-ct-bl31-u-boot.fip
-            output/hg5585f-ct/an7581-fiberhome-hg5585f-ct-u-boot.dtb
+            output/hg5585f-ct/u-boot.dtb
           if-no-files-found: error
