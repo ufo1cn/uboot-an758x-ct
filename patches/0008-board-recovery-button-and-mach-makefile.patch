@@ -1,0 +1,35 @@
+diff --git a/arch/arm/mach-airoha/Makefile b/arch/arm/mach-airoha/Makefile
+index b1e4d3e3..b1129671 100644
+--- a/arch/arm/mach-airoha/Makefile
++++ b/arch/arm/mach-airoha/Makefile
+@@ -1,6 +1,8 @@
+ # SPDX-License-Identifier:	GPL-2.0
+ 
+ obj-y	+= cpu.o
++obj-y	+= bootmenu-refresh.o
++obj-y	+= ramboot.o
+ obj-$(CONFIG_AIROHA_HTTP_RECOVERY) += recovery-button.o
+ 
+ obj-$(CONFIG_TARGET_EN7523) += en7523/
+diff --git a/arch/arm/mach-airoha/recovery-button.c b/arch/arm/mach-airoha/recovery-button.c
+index 693dcd39..a162efec 100644
+--- a/arch/arm/mach-airoha/recovery-button.c
++++ b/arch/arm/mach-airoha/recovery-button.c
+@@ -2,7 +2,7 @@
+ #include <button.h>
+ #include <event.h>
+ #include <linker_lists.h>
+-#include <net/httpd.h>
++#include <command.h>
+ #include <stdio.h>
+ 
+ static int recovery_button_check(void)
+@@ -17,7 +17,7 @@ static int recovery_button_check(void)
+ 	if (ret == BUTTON_ON) {
+ 		/* CLI and networking are ready before the automatic boot menu runs. */
+ 		puts("Reset held: entering HTTP recovery\n");
+-		ret = uboot_httpd_start(true);
++		ret = run_command("httpd", 0);
+ 		if (ret)
+ 			printf("HTTP recovery failed (%d)\n", ret);
+ 	} else if (ret < 0) {

@@ -1,0 +1,53 @@
+diff --git a/arch/arm/dts/an758x-status-led-u-boot.dtsi b/arch/arm/dts/an758x-status-led-u-boot.dtsi
+index 5fd3d314..babb85aa 100644
+--- a/arch/arm/dts/an758x-status-led-u-boot.dtsi
++++ b/arch/arm/dts/an758x-status-led-u-boot.dtsi
+@@ -4,6 +4,7 @@
+ 	options {
+ 		u-boot {
+ 			activity-led = <&status_led>;
++			httpd-chase-leds = <&status_led>;
+ 			activity-led-period-ms = <250>;
+ 		};
+ 	};
+diff --git a/configs/an7581_fiberhome_hg5585f-ct_defconfig b/configs/an7581_fiberhome_hg5585f-ct_defconfig
+index d8615c42..320bdb76 100644
+--- a/configs/an7581_fiberhome_hg5585f-ct_defconfig
++++ b/configs/an7581_fiberhome_hg5585f-ct_defconfig
+@@ -72,3 +72,24 @@ CONFIG_RAM=y
+ CONFIG_DM_SERIAL=y
+ CONFIG_SYS_NS16550=y
+ CONFIG_SHA512=y
++
++# 网页恢复：用 Airoha Web U-Boot（Loong）那套基于 U-Boot 原生 TCP 栈的实现，
++# 取代这里的 lwIP 栈，因此关掉 AIROHA_HTTP_RECOVERY 并手动补齐它 select 的东西。
++# CONFIG_AIROHA_HTTP_RECOVERY is not set
++CONFIG_NET_LEGACY=y
++CONFIG_PROT_TCP=y
++CONFIG_CMD_HTTPD=y
++CONFIG_CMD_HTTPD_STOCK_RESTORE=y
++CONFIG_HTTPD_FACTORY_VOLS="factory:0x100000"
++CONFIG_CONSOLE_RECORD=y
++CONFIG_CONSOLE_RECORD_OUT_SIZE=0x10000
++CONFIG_CONSOLE_RECORD_OUT_SIZE_F=0x800
++CONFIG_EVENT=y
++CONFIG_CYCLIC=y
++CONFIG_LED_BLINK=y
++CONFIG_LED_ACTIVITY=y
++CONFIG_LED_SW_BLINK=y
++CONFIG_CMD_DHCP=y
++CONFIG_CMD_PING=y
++CONFIG_CMD_TFTPBOOT=y
++CONFIG_CMD_ENV_READMEM=y
+diff --git a/include/env/airoha/an758x.env b/include/env/airoha/an758x.env
+index 2f5960d0..494d6fc0 100644
+--- a/include/env/airoha/an758x.env
++++ b/include/env/airoha/an758x.env
+@@ -1,6 +1,6 @@
+ /* Shared serial and network recovery entry points for Airoha boards. */
+ #ifdef CONFIG_CMD_HTTPD
+-boot_recovery=httpd dhcp
++boot_recovery=httpd
+ httpd_ipaddr=192.168.0.1
+ httpd_netmask=255.255.255.0
+ #endif

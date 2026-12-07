@@ -2,7 +2,9 @@
 
 FiberHome HG5585F-CT（Airoha AN7581，并口 NAND 256 MiB）的 bootloader 构建仓库。
 
-源码不镜像进来，构建时按**固定 commit**拉取 [pbs05/uboot-an758x](https://github.com/pbs05/uboot-an758x)，再叠加本仓库 `patches/` 下的补丁。这样上游更新不会悄悄改掉我们的产物。
+源码不镜像进来，构建时按**固定 commit**拉取 [pbs05/uboot-an758x](https://github.com/pbs05/uboot-an758x)，再叠加本仓库 `patches/` 下的补丁和 `files/` 下的原样覆盖文件。这样上游更新不会悄悄改掉我们的产物。
+
+目标是**两套 boot 的功能并集**：BL2/BL31 用 pbs05 的（并口 NAND、`firstblock.bin`、XMODEM 恢复、RSA 签名脚本都在），BL33 用 Loong1996 的 Airoha Web U-Boot 网页（19 个端点、串口日志、诊断包、整片备份、原厂格式恢复、foreign UBI 保护）。
 
 ## 产物
 
@@ -23,7 +25,33 @@ FiberHome HG5585F-CT（Airoha AN7581，并口 NAND 256 MiB）的 bootloader 构�
 
 ## 当前补丁
 
-- `0001-bl2-enlarge-bl33-unpack-buffer.patch`：并口 NAND 下把 `EN7523_IMAGE_BUF_SIZE` 从 `0x58000` 提到 `0x80000`。不加这个，带网页恢复的 U-Boot 会报 `BL2: Failed to load image id 5 (-27)`。
+| 补丁 | 内容 |
+|---|---|
+| `0001-bl2-enlarge-bl33-unpack-buffer.patch` | 并口 NAND 下把 `EN7523_IMAGE_BUF_SIZE` 从 `0x58000` 提到 `0x80000`。不加这个，带网页的 U-Boot 会报 `BL2: Failed to load image id 5 (-27)` |
+| `0002-loong-net-httpd-stack.patch` | `CMD_HTTPD` / `PROT_TCP` 的 Kconfig、`net/Makefile`、`net/net.c` 的 `HTTPD` 协议入口、`net/tcp.c` 按窗口发送（Loong 204） |
+| `0003-loong-console-record.patch` | 控制台录制保留 relocation 之前的输出（Loong 203），`/log` 端点要它 |
+| `0004-loong-ubi-patches.patch` | 不擦外来数据（205）、首个写才做后台任务（208）、ECC 报错一行化（209） |
+| `0005-loong-airoha-eth-tx-descriptor.patch` | 等 TX 描述符久一点（207） |
+| `0006-kconfig-split-lwip-httpd-symbol.patch` | 把 pbs05 的 lwIP 版 `CMD_HTTPD` 改名 `CMD_HTTPD_LWIP`，让两套实现不抢同一个符号 |
+| `0007-board-enable-web-recovery.patch` | 5585F-CT 的 defconfig 切到原生 TCP 栈 + 网页恢复、DTS 加 `httpd-chase-leds`、`boot_recovery` 改成 `httpd` |
+| `0008-board-recovery-button-and-mach-makefile.patch` | 复位键长按进网页改成调 `httpd` 命令，`arch/arm/mach-airoha/Makefile` 挂上 `bootmenu-refresh.o` / `ramboot.o` |
+
+`files/` 里是原样覆盖的文件：`net/httpd.c`（Loong 的网页服务器，含内嵌页面）、`arch/arm/mach-airoha/{bootmenu-refresh,ramboot}.c`、`drivers/mtd/nand/raw/airoha_en7581_nand.{c,h}`（Loong 的并口 NAND 驱动，比 pbs05 的多 `airoha_nand_*_phys` 和格式表，网页的整片备份/原厂恢复要用）。
+
+### Loong 那 12 个补丁的取舍
+
+| Loong 补丁 | 处理 |
+|---|---|
+| 200 自定义 bootmenu 标题 | **跳过**，pbs05 上游已经有一模一样的实现（`include/menu.h` 的 `mtitle`） |
+| 201 `env readmem` | **跳过**，pbs05 上游已有 |
+| 202 httpd | **采用**（0002） |
+| 203 控制台录制 | 采用（0003） |
+| 204 TCP 按窗口发送 | 采用（0002） |
+| 205 / 208 / 209 UBI | 采用（0004） |
+| 206 DRAM 容量探测 | **跳过**，pbs05 的做法更硬：BL2 把 `dramc_main()` 的结果写进 `SCREG_WR1[29:20]`（16 MiB 单位），U-Boot 直接读寄存器；Loong 那套是靠地址别名探测猜 |
+| 207 TX 描述符 | 采用（0005） |
+| 210 共享 bootmenu env 刷新 | 只取 `Makefile` 一行 + `files/` 里的源文件，env 侧没启用（pbs05 的 env 里没有 `web_uboot_envver`，这个 spy 自己会提前返回） |
+| 211 ramboot 识别 | 同上 |
 
 ## 怎么跑
 
@@ -41,9 +69,9 @@ MBEDTLS_DIR=/path/to/mbedtls-3.4.1 sh ./build.sh hg5585f-ct
 
 ## 路线图
 
-1. ✅ 用 pbs05 原版跑通 HG5585F-CT 的 preloader + fip（本仓库当前状态）
-2. ⬜ BL33 换成 Airoha Web U-Boot（Loong 0.4.0）的页面，保留 pbs05 的 BL2/BL31
+1. ✅ 用 pbs05 原版跑通 HG5585F-CT 的 preloader + fip
+2. ✅ BL33 换成 Airoha Web U-Boot 的网页，BL2/BL31 仍是 pbs05 的（本仓库当前状态）
 3. ⬜ 给网页补 pbs05 独有的四项：清坏块标记、执行命令、回串口、取消传输
-4. ⬜ 合并默认 env（bootmenu 标题、UBI 策略），去重键名
+4. ⬜ 上机验证：串口看 BL2 是否接受这个 FIP、网页 `/info` `/check` 是否读到正确的 MTD/UBI
 
 详见本地 `boot-merge/双boot功能并集方案.md`。

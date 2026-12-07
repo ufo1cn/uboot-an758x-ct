@@ -1,0 +1,22 @@
+diff --git a/drivers/net/airoha_eth.c b/drivers/net/airoha_eth.c
+index d552b9e9..180b9b1a 100644
+--- a/drivers/net/airoha_eth.c
++++ b/drivers/net/airoha_eth.c
+@@ -1216,7 +1216,16 @@ static int airoha_eth_send(struct udevice *dev, void *packet, int length)
+ 	airoha_qdma_rmw(qdma, REG_TX_CPU_IDX(qid), TX_RING_CPU_IDX_MASK,
+ 			FIELD_PREP(TX_RING_CPU_IDX_MASK, index));
+ 
+-	for (i = 0; i < 100; i++) {
++	/*
++	 * The CPU index above has already handed the descriptor over, so
++	 * giving up on it early is worse than waiting: head stays put, the
++	 * next send rewrites a descriptor the QDMA may still be reading, and
++	 * two frames come out mangled.  Whether DONE means fetched or sent
++	 * is not documented; if sent, 100 us is less than one full frame
++	 * takes at 100 Mbit/s.  10 ms covers one at 10 Mbit/s with room to
++	 * spare, and a descriptor that is done still returns at once.
++	 */
++	for (i = 0; i < 10000; i++) {
+ 		dma_unmap_unaligned(virt_to_phys(desc), sizeof(*desc),
+ 				    DMA_FROM_DEVICE);
+ 		if (desc->ctrl & QDMA_DESC_DONE_MASK)
