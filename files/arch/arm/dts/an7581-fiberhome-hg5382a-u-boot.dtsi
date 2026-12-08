@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+
+
+#include "an7581-u-boot.dtsi"
+#include "an758x-recovery-layout-u-boot.dtsi"
+
+status_led: &{/leds/led-power} {
+};
+
+#include "an758x-status-led-u-boot.dtsi"
+
+&recovery_layout {
+	factory {
+		volume-name = "factory";
+		volume-size = <0x100000>;
+		volume-type = "static";
+		bootph-all;
+	};
+};
+
+&{/soc} {
+	/delete-node/ spi@1fa10000;
+};
+
+&gdm1 {
+	status = "okay";
+	bootph-all;
+};
+/*
+ * 网页恢复的流水灯：面板上电源灯（GPIO13）与光纤灯（GPIO14，系统 LED 名
+ * blue:wan）交替，和 Loong 版 HG5382A dts 的 httpd-chase-leds 一致。
+ * 板级 dts 的 leds 节点只有 led-power，这里补上第二颗。
+ */
+&{/leds} {
+	led_wan: led-wan {
+		label = "blue:wan";
+		gpios = <&en7581_pinctrl 14 GPIO_ACTIVE_LOW>;
+		default-state = "off";
+	};
+};
+
+&{/options/u-boot} {
+	httpd-chase-leds = <&led_power &led_wan>;
+};
