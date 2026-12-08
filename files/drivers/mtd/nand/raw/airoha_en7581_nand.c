@@ -1714,6 +1714,19 @@ bool airoha_nand_is(struct mtd_info *mtd)
 	return mtd && mtd == airoha_nand_mtd;
 }
 
+/* Manufacturer << 8 | device: the two ID bytes the chip answered with. */
+u16 airoha_nand_id(struct mtd_info *mtd)
+{
+	struct nand_chip *nand;
+
+	mtd = airoha_nand_master(mtd, NULL);
+	if (!mtd)
+		return 0;
+
+	nand = mtd_to_nand(mtd);
+	return (nand->id.data[0] << 8) | nand->id.data[1];
+}
+
 void airoha_nand_get_fmt(struct mtd_info *mtd, struct airoha_nand_fmt *f)
 {
 	struct nand_chip *nand = mtd_to_nand(airoha_nand_master(mtd, NULL));

@@ -66,6 +66,7 @@ struct airoha_nand_fmt {
  * order, with no ECC at all -- what a programmer reads off the chip.
  */
 bool airoha_nand_is(struct mtd_info *mtd);
+u16 airoha_nand_id(struct mtd_info *mtd);
 void airoha_nand_get_fmt(struct mtd_info *mtd, struct airoha_nand_fmt *f);
 int airoha_nand_check_fmt(struct mtd_info *mtd, const struct airoha_nand_fmt *f);
 int airoha_nand_read_phys(struct mtd_info *mtd, loff_t ofs, u8 *buf);

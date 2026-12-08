@@ -106,16 +106,55 @@
 
 DECLARE_GLOBAL_DATA_PTR;
 
+/*
+ * arch/arm/mach-airoha/ramboot.c 在环境可用之后判一次：BL2 把 XMODEM 收到的
+ * FIP 放在 0x81800000 的窗口里，那里带着 BL33 就说明这份 U-Boot 是串口送进
+ * 内存的，不是闪存里那份。判完随即把魔数抹掉，所以页面只能问这个标志，不能
+ * 事后去比内存内容 -- 何况两份内容一样时，本来就分不出来。
+ */
+extern int airoha_ramboot(void);
+
 #define HTTPD_PORT		80
 
 /* Version of the recovery page itself, shown in the sidebar and on the console. */
-#define WEB_VERSION		"1.1.0"
+/*
+ * 与板有关、要写在说明文字里的两个东西，编译期定死，换机型只改这三行：
+ *
+ * HTTPD_FV_NAME	出厂数据卷：存 MAC、序列号的那个 ubi 卷的名字。
+ * HTTPD_ERASE_FROM	重建 UBI 时第一个被擦的地址，即 BL2 分区的末尾。
+ * HTTPD_ERASE_TO	原厂引导器的末尾，也是 ubi 分区的起点。
+ *
+ * 页面会拿 /info 里的实际卷表与分区表再显示一遍，两边对不上时一眼能看出来。
+ */
+#ifndef HTTPD_FV_NAME
+#define HTTPD_FV_NAME		"factory"
+#endif
+#ifndef HTTPD_ERASE_FROM
+#define HTTPD_ERASE_FROM	"0x20000"
+#endif
+#ifndef HTTPD_ERASE_TO
+#define HTTPD_ERASE_TO		"0x80000"
+#endif
 
-#define AUTHOR			"Loong"
-#define AUTHOR_HOST		"github.com/Loong1996"
+#define WEB_VERSION		"1.2.0"
+
+#define AUTHOR			"ufo1cn"
+#define AUTHOR_HOST		"github.com/ufo1cn"
 #define AUTHOR_URL		"https://" AUTHOR_HOST
-#define PROJECT_HOST		"github.com/Loong1996/ImmortalWrt-Airoha"
+#define PROJECT_HOST		"github.com/ufo1cn/uboot-an758x-ct"
 #define PROJECT_URL		"https://" PROJECT_HOST
+
+/*
+ * 上游的两份来源。关于页把它们单列出来，致谢写在页脚：这份页面和 BL2/BL31
+ * 的构建方式都不是从零开始的，改的人该知道该往哪提。PORTAL 现在只给串口
+ * 启动那行 Guide 用，页面上不再单独占一行。
+ */
+#define UP1_HOST		"github.com/Loong1996/ImmortalWrt-Airoha"
+#define UP1_URL			"https://" UP1_HOST
+#define UP1_NOTE		"Airoha Web U-Boot 与恢复页，界面从这里改的"
+#define BASE_PROJECT_HOST	"github.com/pbs05/uboot-an758x"
+#define BASE_PROJECT_URL	"https://" BASE_PROJECT_HOST
+#define BASE_PROJECT_NOTE	"BL2 / BL31 与构建脚本"
 #define PORTAL_HOST		"loong1996.github.io/ImmortalWrt-Airoha"
 #define PORTAL_URL		"https://" PORTAL_HOST "/"
 
@@ -650,7 +689,7 @@ static const char resp_form[] =
 		" 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z\"/></svg><span"
 		" id=bant></span></div>\n"
 	"<div class=pane id=p1 data-on>\n"
-	"<h1>日常刷机</h1><p class=sub>将 sysupgrade 固件写入 fit 卷。rootfs_data 将被清空；系统可正常启动时请使用 sysupgrade。</p>\n"
+	"<h1>日常刷机</h1><p class=sub>将 sysupgrade 固件写入 fit 卷。rootfs_data 将被清空；系统还能正常启动时，请改用系统里的 sysupgrade。</p>\n"
 	"<label class=drop><input type=file name=firmware data-l=固件><span class=ic><svg viewBox=\"0 0 24"
 		" 24\"><path d=\"M12 16V4M6 10l6-6 6 6M4 20h16\"/></svg></span><span class=tx><span class=t><span"
 		" class=fn style=\"color:inherit\">选择固件文件</span></span><span class=\"s"
@@ -680,7 +719,7 @@ static const char resp_form[] =
 		" class=sw name=format value=1></span></div>\n"
 	"</div>\n"
 	"<p class=note><b>重建 UBI 前先备份。</b>请先在「<a href=\"#\" onclick=\"return jump('p10')\">备份下载</a>」中导出。</p>\n"
-	"<p class=note><b>重建从 0x20000 起擦，盖住原厂引导器至 0x80000。</b>只写 U-Boot、不写 BL2，重启后原厂 BL2"
+	"<p class=note><b>重建从 " HTTPD_ERASE_FROM " 起擦，盖住原厂引导器至 " HTTPD_ERASE_TO "。</b>只写 U-Boot、不写 BL2，重启后原厂 BL2"
 		" 找不到下一级，只能串口救。</p>\n"
 	"<p class=note><b>仅升级 U-Boot 时不需重建 UBI：只选择 U-Boot 文件，rootfs_data 保留。</b></p>\n"
 	"<div class=act><span class=st></span><button type=submit class=\"pb pri\">上传并刷写</button></div>\n"
@@ -831,7 +870,7 @@ static const char resp_form[] =
 	"<div class=fr><span class=fl>模式</span><span class=fc><select id=amode"
 		" onchange=amodesw()><option value=server>DHCP 服务器 · 本机发地址</option><option"
 		" value=static>静态地址</option><option value=client>DHCP 客户端 · 向上级路由要</option></select></span></div>\n"
-	"<div class=fr id=arow1><span class=fl id=iplab>路由器 IP<small>本机地址，末位固定为 1</small></span><span"
+	"<div class=fr id=arow1><span class=fl id=iplab>路由器 IP<small>本机自己的地址，末段固定按 1 处理</small></span><span"
 		" class=fc><input type=text id=nip class=mono style=\"width:160px\" oninput=ippv()><span class=fn"
 		" id=ipfn></span></span></div>\n"
 	"<div class=fr id=arow2><span class=fl>子网掩码</span><span class=fc><input type=text id=nmask"
@@ -864,7 +903,7 @@ static const char resp_form[] =
 		" onclick=seg(this)>全片扫描</button><button type=button role=tab data-s=s83 aria-controls=s83"
 		" id=logtab aria-selected=false onclick=seg(this)>串口日志</button></div>\n"
 	"<div class=sp data-g=g8 id=s81 data-on>\n"
-	"<p class=note>检查 BL2、坏块、UBI 各卷与 U-Boot MAC。读取闪存期间设备暂停响应，耗时数秒。</p>\n"
+	"<p class=note>检查 BL2、坏块、UBI 各卷，以及环境里在用的 MAC 与出厂数据是否一致。读取闪存期间设备暂停响应，耗时几秒。</p>\n"
 	"<div class=box><table class=kv id=chk><tr><td colspan=2 class=empty><b>未执行检查</b>点「开始检查」读取"
 		" BL2、坏块与各卷状态</td></tr></table></div>\n"
 	"<div class=row><span class=st id=chkh></span><button type=button class=pb id=chkb"
@@ -875,7 +914,7 @@ static const char resp_form[] =
 	"<div class=sp data-g=g8 id=s82>\n"
 	"<div class=box><table class=kv id=scan><tr><td class=empty><b>未扫描</b>点「开始扫描」逐页读一遍整片闪存</td></tr><"
 		"/table></div>\n"
-	"<p class=note>逐页读取全片；只读，不改动闪存。「快速检查」只覆盖关键位置，颗粒退化需整片读取才能发现。分段执行，段间页面保持响应；整片耗时数分钟，其间设备响应变慢。</p>\n"
+	"<p class=note>逐页读取全片；只读，不改动闪存。「快速检查」只覆盖关键位置，颗粒退化需整片读取才能发现。分段执行，段间页面保持响应；整片读一遍通常要十几分钟，其间设备响应变慢。</p>\n"
 	"<div class=prog id=scanprog hidden><div class=pw><div class=pbar></div></div><div"
 		" class=ps><span class=pwhat></span><span class=pct></span></div></div>\n"
 	"<div class=row><span class=st id=scanh></span><button type=button class=pb id=scanb"
@@ -916,11 +955,11 @@ static const char resp_form[] =
 		" bootcmd、引导菜单与网络设置并保存</small></span><span class=\"fc end\"><span class=fs id=envdh></span><button"
 		" type=button class=\"pb red\" onclick=askenvdef()>恢复默认</button></span></div>\n"
 	"</div>\n"
-	"<p class=note>出厂 MAC 位于 ri 卷，<b>不受影响</b>；固件与用户配置同样不受影响。恢复后需重启生效。UBI 无法挂载时保存失败，改动仅存于内存。</p>\n"
+	"<p class=note>出厂 MAC 位于 " HTTPD_FV_NAME " 卷（只有重建 UBI 才会动它），<b>不受影响</b>；固件与用户配置同样不受影响。恢复后需重启生效。UBI 无法挂载时保存失败，改动仅存于内存。</p>\n"
 	"</div>\n"
 	"</div>\n"
 	"<div class=pane id=p12>\n"
-	"<h1>启动与重启</h1><p class=sub>离开本页面的三种方式，均不改动闪存。</p>\n"
+	"<h1>启动与重启</h1><p class=sub>重启与直接启动不写闪存；「下次开机进恢复页」写一次 U-Boot 环境；「清空系统设置」清空 rootfs_data 卷。</p>\n"
 	"<p class=note>重启后正常引导，<b>引导成功就离开本页面了</b> —— 之后这个地址上是系统自己的页面。只有引导失败才回到恢复页，届时本页面自动刷新。</p>\n"
 	"<div class=act><span class=st></span><button type=button class=\"pb red\""
 		" onclick=askreboot()>立即重启</button></div>\n"
@@ -966,16 +1005,31 @@ static const char resp_form[] =
 		"\" target=_blank rel=noopener>"
 		PROJECT_HOST
 		"</a></td></tr>\n"
-	"<tr><td>门户</td><td><a href=\""
-		PORTAL_URL
-		"\" target=_blank rel=noopener>"
-		PORTAL_HOST
-		"</a></td></tr>\n"
 	"<tr><td>问题反馈</td><td><a href=\""
 		PROJECT_URL
 		"/issues\" target=_blank rel=noopener>Issues</a></td></tr>\n"
+	"<tr><td>机型</td><td><span id=model>—</span><br><small id=hw>—</small></td></tr>\n"
+	"<tr><td>编译时间</td><td>" __DATE__ " " __TIME__ "</td></tr>\n"
+	"<tr><td>运行来源</td><td id=bootsrc>—</td></tr>\n"
 	"<tr><td>基于</td><td id=based>U-Boot</td></tr>\n"
+	"<tr><td>上游参考</td><td><a href=\""
+		UP1_URL
+		"\" target=_blank rel=noopener>"
+		UP1_HOST
+		"</a><br><small>"
+		UP1_NOTE
+		"</small></td></tr>\n"
+	"<tr><td></td><td><a href=\""
+		BASE_PROJECT_URL
+		"\" target=_blank rel=noopener>"
+		BASE_PROJECT_HOST
+		"</a><br><small>"
+		BASE_PROJECT_NOTE
+		"</small></td></tr>\n"
 	"</table></div>\n"
+	"<p class=note>感谢 Loong 的 Airoha Web U-Boot 与恢复页 —— 本页正是在它上面改的；"
+	"也感谢 pbs05 的 uboot-an758x 提供 BL2/BL31 与构建脚本。两份合起来，"
+	"一台只能靠串口救的机器才有今天这个页面。</p>\n"
 	"</div>\n"
 	"<div class=pane id=p7>\n"
 	"<h1>已交给设备启动</h1><p class=sub>设备正在从内存引导该固件，闪存未改动。引导成功后本页面不再可用。</p>\n"
@@ -1081,8 +1135,9 @@ static const char resp_form[] =
 		" o=null;try{o=JSON.parse(t)}catch(e){}o&&o.net&&(NET=o,INFO&&(INFO.net=o.net,INFO.ports=o.ports)"
 		",netfill())})}function netpoll(e){NETT&&(clearInterval(NETT),NETT=null),e&&(netget(),NETT=setInt"
 		"erval(netget,3e3))}function banner(){var e=\"\";STUCK?e=STUCK:INFO&&(!INFO.ubi&&INFO.ubirefuse?e=u"
-		"birefuse(INFO.ubirefuse):INFO.ubi?INFO.ubi.fip||(e=\"<b>闪存中没有 U-Boot（fip 卷）。</b>当前 U-Boot"
-		" 仅存于内存，掉电丢失。请在「引导升级」中上传 U-Boot 文件。\"):e=\"<b>闪存中没有可挂载的 UBI。</b>首次迁移：在「引导升级」中同时上传 BL2、U-Boot"
+		"birefuse(INFO.ubirefuse):INFO.ubi?(INFO.ubi.fip?INFO.ramboot&&(e=\"<b>当前由串口 XMODEM 引导，运行在内存里。</b>"
+		"闪存里那份 U-Boot 没有被使用，重启就回到它。\"):(e=\"<b>闪存中没有 U-Boot（fip 卷）。</b>当前 U-Boot"
+		" 仅存于内存，掉电丢失。请在「引导升级」中上传 U-Boot 文件。\")):e=\"<b>闪存中没有可挂载的 UBI。</b>首次迁移：在「引导升级」中同时上传 BL2、U-Boot"
 		" 与固件，并启用「重建 UBI」。\"),$(\"#bant\").innerHTML=e,e?$(\"#ban\").removeAttribute(\"hidden\"):$(\"#ban\").setAt"
 		"tribute(\"hidden\",\"\")}var FORCEMSG=\"\",FORCEKEY=\"\";function ubirefuse(e){var t;return"
 		" FORCEKEY!=e.why+\"/\"+e.n&&(FORCEMSG=\"\"),t=\"eccall\"==e.why?\"<b>UBI 没有挂载：闪存上的数据不是按本 U-Boot 的 ECC"
@@ -1147,8 +1202,8 @@ static const char resp_form[] =
 		"}function doreboot(){get(\"/reboot\",function(){}),expect(\"reboot\")}var MODES={server:\"DHCP"
 		" 服务器\",static:\"静态地址\",client:\"DHCP 客户端\"};function amodesw(){var"
 		" e=$(\"#amode\").value;$(\"#dgwbox\").hidden=\"server\"!=e,$(\"#arow1\").hidden=\"client\"==e,$(\"#arow2\")."
-		"hidden=\"static\"!=e,$(\"#iplab\").innerHTML=\"server\"==e?\"路由器 IP<small>本机地址，末位固定为"
-		" 1</small>\":\"IP<small>设备的接口地址</small>\",$(\"#nh\").innerHTML=\"server\"==e?\"电脑直接插到本设备上时，插上就能拿到地址，不必手动"
+		"hidden=\"static\"!=e,$(\"#iplab\").innerHTML=\"server\"==e?\"路由器 IP<small>本机自己的地址，末段固定按 1 处理</small>\":\"IP<small>设备的接口地址</small>\","
+		"$(\"#nh\").innerHTML=\"server\"==e?\"电脑直接插到本设备上时，插上就能拿到地址，不必手动"
 		"配 IP。掩码固定 <b>255.255.255.0</b>，电脑拿到的是本网段 <b>.100</b>，不带"
 		" DNS。<b>接入已有网络前不要用这一档</b>：它对任何请求都应答，会和该网络的路由器抢着发地址，被抢到的机器会断网。\":\"static\"==e?\"接入已有网络时用这一档：填一个该网段内的"
 		"空闲地址，本机不再发地址，应用后即可从网内任何一台机器打开本页面。\":\"地址由上级路由分配，本页面事先不知道是多少，需在上级路由的客户端列表中按 MAC"
@@ -1334,13 +1389,14 @@ static const char resp_form[] =
 		" 排列；UBI 卷在闪存中并不连续，此图不表示物理位置\"+(null==t?\"\":\"。刷机可用 \"+Math.floor(r/1048576)+\" MiB：当前空闲"
 		" \"+sz(t)+\"，加上写入时会腾出的 fit 与 rootfs_data\")}function fill(){var"
 		" e=$(\"#dev\"),t=$(\"#ubi\"),o=\"\";return banner(),netfill(),INFO?([[\"机型\",INFO.model],[\"SoC\",INFO.soc"
-		"],[\"内存\",INFO.ram?sz(INFO.ram):\"\"],[\"闪存\",INFO.flash?INFO.flash.name+\" \"+sz(INFO.flash.size)+\" ·"
+		"],[\"内存（物理）\",INFO.ram?sz(INFO.ram):\"\"],[\"闪存\",INFO.flash?INFO.flash.name+\" \"+sz(INFO.flash.size)+\" ·"
 		" 擦除块 \"+sz(INFO.flash.erase)+\" · 页 \"+sz(INFO.flash.page)+(INFO.flash.oob?\" · OOB"
 		" \"+sz(INFO.flash.oob):\"\"):\"\"],[\"分区\",(INFO.parts||[]).map(function(e){return e.n+\""
 		" 0x\"+e.o.toString(16)+\"–0x\"+(e.o+e.s).toString(16)}).join(\" ·"
-		" \")],[\"MAC\",INFO.mac],[\"U-Boot\",INFO.uboot]].forEach(function(e){e[1]&&(o+=\"<tr><td>\"+e[0]+\"</td"
+		" \")],[\"当前 MAC\",INFO.mac],[\"引导\",INFO.ramboot?\"串口 XMODEM · 仅内存\":\"闪存\"],[\"U-Boot\",INFO.uboot]]"
+		".forEach(function(e){e[1]&&(o+=\"<tr><td>\"+e[0]+\"</td"
 		"><td class=mono>\"+esc(e[1])+\"</td></tr>\")}),e.innerHTML=o,INFO.uboot&&($(\"#based\").textContent=I"
-		"NFO.uboot),$(\"#logtab\").hidden=!INFO.log,INFO.flash&&$$(\"#upmax\").forEach(function(e){e.textCont"
+		"NFO.uboot),$(\"#bootsrc\").textContent=INFO.ramboot?\"串口 XMODEM（仅内存，闪存未写）\":\"闪存\",$(\"#model\").textContent=INFO.model||\"—\",$(\"#hw\").textContent=(INFO.soc||\"\")+(INFO.ram?\" · \"+sz(INFO.ram)+\" 内存\":\"\")+(INFO.flash?\" · \"+sz(INFO.flash.size)+\" 闪存 · 页 \"+sz(INFO.flash.page)+\" · OOB \"+sz(INFO.flash.oob):\"\"),$(\"#logtab\").hidden=!INFO.log,INFO.flash&&$$(\"#upmax\").forEach(function(e){e.textCont"
 		"ent=sz(INFO.flash.size)}),dlfill(),oobmode(),FV=INFO.fv||[],fvrows(),wcfill(),INFO.ubi?(ubibar()"
 		",o=\"<tr><th class=n>ID</th><th>名称</th><th>类型</th><th class=n>大小</th><th"
 		" class=n>已用</th></tr>\",(INFO.ubi.vols||[]).slice().sort(function(e,t){return"
@@ -1457,7 +1513,7 @@ static const char resp_form[] =
 		"母、数字与 _ - .\"),v&&b&&o.push(\"卷 \"+esc(b)+\" 不存在时按文件长度创建\")}if(\"p2\"==e.id){var"
 		" m=$(\"[name=format]\",e).checked,g=t.some(function(e){return\"fip\"==e.k}),w=t.some(function(e){ret"
 		"urn\"bl2\"==e.k});if(m&&!g&&n.push(\"打开了「重建 UBI」却没有选择 U-Boot 文件：重建会抹掉 fip 卷，没有 U-Boot"
-		" 设备将无法启动\"),m&&!w&&n.push(\"打开了「重建 UBI」却没有选择 BL2：重建从 0x20000 起擦，盖住了原厂引导器的后半截，只写 U-Boot"
+		" 设备将无法启动\"),m&&!w&&n.push(\"打开了「重建 UBI」却没有选择 BL2：重建从 " HTTPD_ERASE_FROM " 起擦，盖住了原厂引导器的后半截，只写 U-Boot"
 		" 的话重启起不来，只能拆串口救\"),INFO&&INFO.ubi&&!INFO.ubi.fip&&!g&&n.push(\"闪存里没有 U-Boot（fip 卷），本次必须同时上传"
 		" U-Boot 文件\"),!INFO||INFO.ubi||m||n.push(\"闪存里没有可挂载的 UBI：请打开「重建 UBI」，并同时上传 BL2、U-Boot"
 		" 与固件\"),m&&o.push(\"重建 UBI 将清除出厂 MAC、U-Boot 环境与用户配置\"),m)if(INFO&&INFO.ubi){var"
@@ -1596,8 +1652,8 @@ static const char resp_form[] =
 		" firmware\",\"引导升级\":\"Bootloader\",\"试跑固件\":\"Boot from RAM\",\"刷回原厂\":\"Restore stock\",\"按卷写入\":\"UBI"
 		" volumes\",\"备份下载\":\"Backup\",\"设备详情\":\"Device info\",\"系统诊断\":\"Diagnostics\",\"环境变量\":\"Environment\",\"启动与重启\""
 		":\"Boot & reboot\",\"关于\":\"About\",\"切换深浅色\":\"Toggle light / dark\",\"连接中…\":\"Linking…\",\"将 sysupgrade"
-		" 固件写入 fit 卷。rootfs_data 将被清空；系统可正常启动时请使用 sysupgrade。\":\"Writes a sysupgrade image into the fit"
-		" volume. rootfs_data is erased. While the system still boots, use sysupgrade"
+		" 固件写入 fit 卷。rootfs_data 将被清空；系统还能正常启动时，请改用系统里的 sysupgrade。\":\"Writes a sysupgrade image into the fit"
+		" volume. rootfs_data is erased. While the system still boots, use the sysupgrade inside it instead"
 		" instead.\",\"固件\":\"Firmware\",\"选择固件文件\":\"Choose a firmware file\",\"选择文件…\":\"Choose"
 		" file…\",\"设备停在恢复模式，不会自行引导。写入开始前闪存不会被修改；写完回读校验一遍，再由你决定是否重启。\":\"The device is held in recovery and"
 		" will not boot on its own. Nothing is written to flash until the upload finishes; the image is"
@@ -1672,8 +1728,8 @@ static const char resp_form[] =
 		" answer are left out.\",\"地址\":\"Address\",\"三种模式互斥，应用后需以新地址重新打开本页面\":\"The three modes are exclusive;"
 		" after applying, reopen this page at the new address\",\"模式\":\"Mode\",\"DHCP 服务器 · 本机发地址\":\"DHCP"
 		" server · this device hands out addresses\",\"静态地址\":\"Static address\",\"DHCP 客户端 · 向上级路由要\":\"DHCP"
-		" client · ask the upstream router\",\"路由器 IP\":\"Router IP\",\"本机地址，末位固定为 1\":\"This device's address;"
-		" the last octet is always 1\",\"子网掩码\":\"Subnet mask\",\"保存到闪存\":\"Save to"
+		" client · ask the upstream router\",\"路由器 IP\":\"Router IP\",\"本机自己的地址，末段固定按 1 处理\":\"This device's own address;"
+		" the last octet is forced to 1\",\"子网掩码\":\"Subnet mask\",\"保存到闪存\":\"Save to"
 		" flash\",\"不保存则只在本次开机有效\":\"Without this it only lasts until the next"
 		" power-up\",\"应用\":\"Apply\",\"读取设备状态：关键位置检查、全片扫描，以及本次上电的控制台输出。\":\"Reads the device's state: a check"
 		" of the critical spots, a whole-chip scan, and the console output since this"
@@ -1683,10 +1739,10 @@ static const char resp_form[] =
 		" yet\",\"点「开始检查」读取 BL2、坏块与各卷状态\":\"Press Run check to read BL2, the bad blocks and the state of"
 		" each volume\",\"开始检查\":\"Run check\",\"复制诊断信息\":\"Copy diagnostics\",\"下载诊断包\":\"Download"
 		" diagnostics\",\"未扫描\":\"Not scanned\",\"点「开始扫描」逐页读一遍整片闪存\":\"Press Start scan to read every page of"
-		" the chip once\",\"逐页读取全片；只读，不改动闪存。「快速检查」只覆盖关键位置，颗粒退化需整片读取才能发现。分段执行，段间页面保持响应；整片耗时数分钟，其间设备响应变慢。\":\"R"
+		" the chip once\",\"逐页读取全片；只读，不改动闪存。「快速检查」只覆盖关键位置，颗粒退化需整片读取才能发现。分段执行，段间页面保持响应；整片读一遍通常要十几分钟，其间设备响应变慢。\":\"R"
 		"eads the whole chip page by page. Read-only; flash is not modified. Quick check only covers the"
 		" critical spots, while a decaying NAND die shows up only in a full read. It runs in chunks and"
-		" the page stays responsive between them; the whole chip takes minutes and the device answers"
+		" the page stays responsive between them; a full read usually takes ten minutes or more and the device answers"
 		" more slowly meanwhile.\",\"开始扫描\":\"Start scan\",\"U-Boot 本次上电以来的控制台输出。\":\"U-Boot's console output"
 		" since this power-up.\",\"未读取\":\"Not read yet\",\"日志缓冲已满，后续输出未记录。重启后重新开始记录。\":\"The log buffer is full"
 		" and later output was not recorded. Recording restarts after a reboot.\",\"实时跟随\":\"Follow"
@@ -1698,11 +1754,10 @@ static const char resp_form[] =
 		" again\",\"复制全部\":\"Copy all\",\"设备启动时的菜单，由 bootmenu_* 变量构成。\":\"The menu shown at boot, built from the"
 		" bootmenu_* variables.\",\"恢复为本版 U-Boot 的默认值\":\"Restore this U-Boot's own defaults\",\"清除自定义的"
 		" bootcmd、引导菜单与网络设置并保存\":\"Clears a customised bootcmd, boot menu and network settings, and"
-		" saves\",\"出厂 MAC 位于 ri 卷，\":\"The factory MAC lives in the ri volume and is \",\"不受影响\":\"left"
+		" saves\",\"出厂 MAC 位于 " HTTPD_FV_NAME " 卷（只有重建 UBI 才会动它），\":\"The factory MAC sits in the " HTTPD_FV_NAME " volume -- only a UBI rebuild touches it -- and is \",\"不受影响\":\"left"
 		" alone\",\"；固件与用户配置同样不受影响。恢复后需重启生效。UBI 无法挂载时保存失败，改动仅存于内存。\":\"; firmware and user settings are"
 		" untouched as well. A reboot is needed for it to take effect. If UBI cannot be mounted the save"
-		" fails and the change lives only in RAM.\",\"离开本页面的三种方式，均不改动闪存。\":\"Three ways to leave this page."
-		" None of them touches flash.\",\"重启后正常引导，\":\"After a reboot the device boots normally, and"
+		" fails and the change lives only in RAM.\",\"重启与直接启动不写闪存；「下次开机进恢复页」写一次 U-Boot 环境；「清空系统设置」清空 rootfs_data 卷。\":\"Reboot and direct boot leave flash alone; arming the one-shot recovery flag writes one U-Boot environment variable; wiping settings empties the rootfs_data volume.\",\"重启后正常引导，\":\"After a reboot the device boots normally, and"
 		" \",\"引导成功就离开本页面了\":\"once it boots you have left this page\",\" ——"
 		" 之后这个地址上是系统自己的页面。只有引导失败才回到恢复页，届时本页面自动刷新。\":\" — this address then belongs to the system's own"
 		" page. Only a failed boot comes back to recovery, and this page reloads itself when it"
@@ -2045,7 +2100,7 @@ static const char resp_form[] =
 		" ECC，整片备份不带 OOB\":\"This flash does its own ECC; its whole-chip backup carries no"
 		" OOB\",\"偏移与长度须按页对齐\":\"Offset and length must be page-aligned\",\"这颗闪存自己做 ECC，不用选镜像格式\":\"This flash"
 		" does its own ECC; no image format applies\",\"原厂闪存格式缺失或与这颗闪存不符\":\"The stock flash format is"
-		" missing or does not fit this chip\",\"内存不足\":\"Out of memory\",\"带 OOB 的镜像 \":\"The image with OOB is"
+		" missing or does not fit this chip\",\"内存不足\":\"Out of memory\",\"内存（物理）\":\"RAM (physical)\",\"当前 MAC\":\"Current MAC\",\"带 OOB 的镜像 \":\"The image with OOB is"
 		" \",\"，不是整数个 \":\", not a whole number of \",\" 字节的页\":\"-byte"
 		" pages\"},LANG=\"zh\",I18RE=null,I18R=null,I18ON=0,I18A=[\"title\",\"aria-label\",\"placeholder\",\"data-l"
 		"\"],CJK=/[\\u4e00-\\u9fff]/;function i18re(){var e,t=[];for(e in"
@@ -3609,6 +3664,64 @@ static void info_net(struct jbuf *jb)
 #if IS_ENABLED(CONFIG_NAND_AIROHA_EN7581)
 #include "../drivers/mtd/nand/raw/airoha_en7581_nand.h"
 
+/*
+ * What the chip is, in one line.  The MTD name alone ("nand0", "mtk-nand")
+ * tells a user nothing, and the type (parallel or SPI) plus the ECC the
+ * controller settled on are exactly what decides whether a stock image dumps
+ * and writes back unchanged, so both go on the page.
+ */
+static const char *nand_mfr(u8 id)
+{
+	switch (id) {
+	case 0xef: return "Winbond";
+	case 0x2c: return "Micron";
+	case 0xad: return "Hynix";
+	case 0x98: return "Kioxia";
+	case 0xec: return "Samsung";
+	case 0xc2: return "Macronix";
+	case 0xc8: return "GigaDevice";
+	case 0x20: return "ST";
+	case 0xbf: return "SST";
+	}
+
+	return NULL;
+}
+
+static const char *flash_desc(struct mtd_info *mtd, char *buf, size_t len)
+{
+	const char *kind = "NAND";
+	const char *m = NULL;
+	unsigned id = 0, ecc = 0;
+
+	if (airoha_nand_is(mtd)) {
+		struct airoha_nand_fmt f;
+
+		kind = "并口 NAND";
+		id = airoha_nand_id(mtd);
+		airoha_nand_get_fmt(mtd, &f);
+		ecc = f.ecc;
+		m = nand_mfr(id >> 8);
+	} else if (mtd->type == MTD_NANDFLASH) {
+		/* Same MTD type, but no nand_chip: the chip does its own ECC. */
+		kind = "SPI NAND";
+	}
+
+	if (m && id)
+		snprintf(buf, len, "%s · %s %02x:%02x · ECC%u/512 ·",
+			 kind, m, (unsigned)(id >> 8), id & 0xff, ecc);
+	else
+		snprintf(buf, len, "%s", kind);
+
+	return buf;
+}
+#else
+static const char *flash_desc(struct mtd_info *mtd, char *buf, size_t len)
+{
+	snprintf(buf, len, "%s", mtd->name);
+	return buf;
+}
+#endif
+
 #define SF_NS		48	/* sample pages */
 #define SF_MAXOK	4	/* stop searching once this many decode */
 #define SF_BUDGET_MS	60000
@@ -4233,17 +4346,24 @@ static int httpd_info(void)
 	s = fdt_getprop(gd->fdt_blob, 0, "model", NULL);
 	S(s ? s : "");
 
-	/* The root compatible list ends with the SoC. */
+	/*
+	 * The root compatible list ends with the SoC, but on these boards the
+	 * last entry is the MediaTek name (airoha,en7581) and the one before it
+	 * the Airoha one (airoha,an7581).  The board is known by the AN part, so
+	 * prefer that and only fall back to the last entry.
+	 */
 	P(",\"soc\":");
 	s = fdt_getprop(gd->fdt_blob, 0, "compatible", &len);
 	if (s && len > 0) {
-		const char *p = s, *last = s;
+		const char *p = s, *last = s, *an = NULL;
 
 		while (p < s + len && *p) {
 			last = p;
+			if (!an && !strncmp(p, "airoha,an", 9))
+				an = p;
 			p += strlen(p) + 1;
 		}
-		S(last);
+		S(an ? an : last);
 	} else {
 		S("");
 	}
@@ -4258,8 +4378,11 @@ static int httpd_info(void)
 	master = flash_master();
 	if (master) {
 		struct mtd_info *part;
+		char fdbuf[64];
 
 		P(",\"flash\":{\"name\":");
+		S(flash_desc(master, fdbuf, sizeof(fdbuf)));
+		P(",\"dev\":");
 		S(master->name);
 		P(",\"size\":%llu,\"erase\":%u,\"page\":%u,\"oob\":%u",
 		  (unsigned long long)master->size, master->erasesize,
@@ -4290,6 +4413,12 @@ static int httpd_info(void)
 	P(",\"uploadmax\":%llu", (unsigned long long)upload_max());
 	P(",\"stock\":%d", IS_ENABLED(CONFIG_CMD_HTTPD_STOCK_RESTORE) ? 1 : 0);
 	P(",\"log\":%d", IS_ENABLED(CONFIG_CONSOLE_RECORD) ? 1 : 0);
+	/*
+	 * 1 表示这份 U-Boot 是 BL2 从串口收进内存的：闪存里那份可能更旧、可能
+	 * 是坏的，也可能根本不存在，而页面自己正跑在内存里。看的是启动路径，
+	 * 不是内容比对 -- 两边一模一样时只有它能分得清。
+	 */
+	P(",\"ramboot\":%d", airoha_ramboot() ? 1 : 0);
 
 	P(",\"fv\":[");
 	for (i = 0; i < nfvols; i++) {
@@ -5168,10 +5297,16 @@ static int httpd_check(void)
 		chk_item(&jb, &first, "闪存", CHK_FAIL, "没有找到闪存设备");
 		goto out;
 	}
-	chk_item(&jb, &first, "闪存", CHK_OK,
-		 "%s，%llu MiB，擦除块 %u KiB，页 %u B，OOB %u B",
-		 master->name, (unsigned long long)master->size >> 20,
-		 master->erasesize >> 10, master->writesize, master->oobsize);
+	{
+		char fdbuf[64];
+
+		chk_item(&jb, &first, "闪存", CHK_OK,
+			 "%s，%llu MiB，擦除块 %u KiB，页 %u B，OOB %u B",
+			 flash_desc(master, fdbuf, sizeof(fdbuf)),
+			 (unsigned long long)master->size >> 20,
+			 master->erasesize >> 10, master->writesize,
+			 master->oobsize);
+	}
 	chk_parts(&jb, &first, master);
 
 	chk_badblocks(&jb, &first, master);
