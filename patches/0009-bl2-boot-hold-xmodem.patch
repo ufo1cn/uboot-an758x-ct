@@ -1,0 +1,79 @@
+diff --git a/tf-a/bl2/bl2_image_load_v2.c b/tf-a/bl2/bl2_image_load_v2.c
+index 0f2013a0..c4b148cc 100644
+--- a/tf-a/bl2/bl2_image_load_v2.c
++++ b/tf-a/bl2/bl2_image_load_v2.c
+@@ -23,6 +23,7 @@ extern void bl2_mem_params_backup(void);
+ extern void bl2_mem_params_restore(void);
+ extern void plat_ecnt_io_switch_to_memmap(void);
+ extern int fip_image_xmodem_load(void *loadaddr, int max_size);
++extern int plat_ecnt_bl2_boot_hold(void);
+ #endif
+ 
+ static int bl2_do_load_images(void)
+@@ -93,6 +94,16 @@ struct entry_point_info *bl2_load_images(void)
+ #endif
+ 
+ 	err = bl2_do_load_images();
++#if defined(IMAGE_BL23)
++	/*
++	 * A FIP that loads cleanly can still contain a BL33 that hangs, and at
++	 * that point BL2 has already handed over, so the recovery loop below
++	 * never runs. Offer a short window to pull a replacement FIP into RAM
++	 * instead; the download itself is the same XMODEM path.
++	 */
++	if ((err == 0) && (plat_ecnt_bl2_boot_hold() != 0))
++		err = -1;
++#endif
+ 	if (err != 0) {
+ #if !defined(IMAGE_BL23)
+ 		plat_error_handler(err);
+diff --git a/tf-a/plat/ecnt/en7523/ecnt_bl2_setup.c b/tf-a/plat/ecnt/en7523/ecnt_bl2_setup.c
+index fa100bbf..9ffec5c9 100644
+--- a/tf-a/plat/ecnt/en7523/ecnt_bl2_setup.c
++++ b/tf-a/plat/ecnt/en7523/ecnt_bl2_setup.c
+@@ -13,6 +13,7 @@
+ #include <arch.h>
+ #include <arch_helpers.h>
+ #include <drivers/generic_delay_timer.h>
++#include <drivers/delay_timer.h>
+ #include <drivers/console.h>
+ #include <lib/mmio.h>
+ #include <tools_share/firmware_image_package.h>
+@@ -303,6 +304,37 @@ static void fip_preload_xmodem_recover(const char *reason)
+ 	fip_image_xmodem_load((void *)(uintptr_t)PLAT_ECNT_FIP_BASE,
+ 			      PLAT_ECNT_FIP_MAX_SIZE);
+ }
++
++/*
++ * Unconditional hold before handing over to BL31 + BL33.
++ *
++ * Nothing here touches the flash: the replacement FIP lands in
++ * PLAT_ECNT_FIP_BASE and the caller switches the image source to memmap, so
++ * the persisted copy is unchanged and a bad flash FIP stays recoverable.
++ * Persisting the new image is a separate, deliberate step from the web UI.
++ */
++#ifndef ECNT_BL2_BOOT_HOLD_SEC
++#define ECNT_BL2_BOOT_HOLD_SEC	3
++#endif
++
++int plat_ecnt_bl2_boot_hold(void)
++{
++	int i;
++
++	NOTICE("\nPress x within %d s to load a replacement FIP via XMODEM\n",
++	       ECNT_BL2_BOOT_HOLD_SEC);
++	console_flush();
++
++	for (i = 0; i < (ECNT_BL2_BOOT_HOLD_SEC * 100); i++) {
++		if (console.getc(&console) == 'x') {
++			NOTICE("Boot hold: serial request accepted\n");
++			return 1;
++		}
++		mdelay(10);
++	}
++
++	return 0;
++}
+ #endif
+ 
+ void bl2_plat_preload_setup(void)
