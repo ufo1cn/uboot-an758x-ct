@@ -40,5 +40,5 @@ status_led: &{/leds/led-power} {
 };
 
 &{/options/u-boot} {
-	httpd-chase-leds = <&led_power &led_wan>;
+	httpd-chase-leds = <&status_led &led_wan>;
 };
