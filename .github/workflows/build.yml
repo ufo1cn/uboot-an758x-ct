@@ -1,4 +1,4 @@
-name: build-hg5585f-ct
+name: build-airoha
 
 on:
   push:
@@ -12,6 +12,14 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - board: hg5585f-ct
+            prefix: an7581-fiberhome-hg5585f-ct
+          - board: hg5382a
+            prefix: an7581-fiberhome-hg5382a
     steps:
       - uses: actions/checkout@v4
 
@@ -36,13 +44,16 @@ jobs:
           ARM32_CROSS_COMPILE: arm-none-eabi-
           BUILD_JOBS: 4
           AIROHA_SIGN_KEY: ${{ secrets.AIROHA_SIGN_KEY }}
-        run: sh ./build.sh hg5585f-ct
+        run: sh ./build.sh ${{ matrix.board }}
 
       - name: Check size budgets
+        env:
+          BOARD: ${{ matrix.board }}
+          PREFIX: ${{ matrix.prefix }}
         run: |
           set -eu
-          d=output/hg5585f-ct
-          p=an7581-fiberhome-hg5585f-ct
+          d="output/$BOARD"
+          p="$PREFIX"
           fail=0
           check() {
             f="$1"; max="$2"; what="$3"
@@ -64,10 +75,10 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: an7581-fiberhome-hg5585f-ct
+          name: ${{ matrix.prefix }}
           path: |
-            output/hg5585f-ct/an7581-fiberhome-hg5585f-ct-preloader.bin
-            output/hg5585f-ct/an7581-fiberhome-hg5585f-ct-firstblock.bin
-            output/hg5585f-ct/an7581-fiberhome-hg5585f-ct-bl31-u-boot.fip
-            output/hg5585f-ct/u-boot.dtb
+            output/${{ matrix.board }}/${{ matrix.prefix }}-preloader.bin
+            output/${{ matrix.board }}/${{ matrix.prefix }}-firstblock.bin
+            output/${{ matrix.board }}/${{ matrix.prefix }}-bl31-u-boot.fip
+            output/${{ matrix.board }}/u-boot.dtb
           if-no-files-found: error
