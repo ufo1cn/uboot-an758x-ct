@@ -70,6 +70,7 @@
 #include <search.h>
 #include <stdarg.h>
 #include <time.h>
+#include <timestamp.h>
 #include <ubi_uboot.h>
 #include <linux/kernel.h>
 #include <linux/delay.h>
@@ -1009,7 +1010,7 @@ static const char resp_form[] =
 		PROJECT_URL
 		"/issues\" target=_blank rel=noopener>Issues</a></td></tr>\n"
 	"<tr><td>机型</td><td><span id=model>—</span><br><small id=hw>—</small></td></tr>\n"
-	"<tr><td>编译时间</td><td>" __DATE__ " " __TIME__ "</td></tr>\n"
+	"<tr><td>编译时间</td><td>" U_BOOT_DATE " " U_BOOT_TIME " " U_BOOT_TZ "</td></tr>\n"
 	"<tr><td>运行来源</td><td id=bootsrc>—</td></tr>\n"
 	"<tr><td>基于</td><td id=based>U-Boot</td></tr>\n"
 	"<tr><td>上游参考</td><td><a href=\""
@@ -3714,13 +3715,6 @@ static const char *flash_desc(struct mtd_info *mtd, char *buf, size_t len)
 
 	return buf;
 }
-#else
-static const char *flash_desc(struct mtd_info *mtd, char *buf, size_t len)
-{
-	snprintf(buf, len, "%s", mtd->name);
-	return buf;
-}
-#endif
 
 #define SF_NS		48	/* sample pages */
 #define SF_MAXOK	4	/* stop searching once this many decode */
@@ -4304,6 +4298,13 @@ static int httpd_sfmt(void)
 #else
 static void sf_after_rebuild(void) {}
 static void sf_keep(const char *val) {}
+
+/* No parallel NAND controller: the flash is whatever the MTD layer says. */
+static const char *flash_desc(struct mtd_info *mtd, char *buf, size_t len)
+{
+	snprintf(buf, len, "%s", mtd->name);
+	return buf;
+}
 #endif
 
 /*
