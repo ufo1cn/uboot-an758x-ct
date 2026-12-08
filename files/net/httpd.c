@@ -156,6 +156,8 @@ DECLARE_GLOBAL_DATA_PTR;
 #define CONN_DHCPGW		((void *)24)
 #define CONN_SFMT		((void *)25)
 #define CONN_UBIFORCE		((void *)26)
+#define CONN_SCRUB		((void *)27)
+#define CONN_CMD		((void *)28)
 
 /*
  * Commands run after the response has been flushed and net_loop() returned.
@@ -2266,6 +2268,9 @@ static const char resp_form[] =
 		",c()})}}()}\n"
 	"</script>\n"
 #endif
+	"<p class=note style=\"margin:1em 0\">高级工具："
+	"<a href=\"/cmd\">命令控制台</a> · "
+	"<a href=\"/scrub\">清除坏块标记</a></p>\n"
 	"</body></html>\n"
 /* @@PAGE_END@@ */
 	;
@@ -7532,6 +7537,193 @@ static int httpd_dumpinfo(void)
 	return jb_done(&jb, "/dumpinfo");
 }
 
+/*
+ * ---- GET /scrub, GET /cmd ------------------------------------------------
+ *
+ * The two tools the older web recovery had and this one did not: clearing
+ * every bad-block marker, and running a command from the page.  Both are
+ * destructive or arbitrary, so /scrub answers with a confirmation page
+ * until go=1 arrives and /cmd shows its form until x is given.  Neither
+ * runs while a write or an upload is in progress.
+ */
+static char tool_qs[256];
+static char tool_buf[8192];
+static int tool_len;
+
+static void tool_unescape(char *s)
+{
+	char *d = s;
+
+	while (*s) {
+		if (*s == '+') {
+			*d++ = ' ';
+			s++;
+		} else if (*s == '%' && isxdigit((unsigned char)s[1]) &&
+			   isxdigit((unsigned char)s[2])) {
+			int hi = s[1] <= '9' ? s[1] - '0' : (s[1] | 0x20) - 'a' + 10;
+			int lo = s[2] <= '9' ? s[2] - '0' : (s[2] | 0x20) - 'a' + 10;
+
+			*d++ = (char)(hi * 16 + lo);
+			s += 3;
+		} else {
+			*d++ = *s++;
+		}
+	}
+	*d = '\0';
+}
+
+static void tool_escape(char *d, int max, const char *s)
+{
+	int n = 0;
+
+	for (; *s && n < max - 8; s++) {
+		if (*s == '<') {
+			memcpy(d + n, "&lt;", 4);
+			n += 4;
+		} else if (*s == '>') {
+			memcpy(d + n, "&gt;", 4);
+			n += 4;
+		} else if (*s == '&') {
+			memcpy(d + n, "&amp;", 5);
+			n += 5;
+		} else {
+			d[n++] = *s;
+		}
+	}
+	d[n] = '\0';
+}
+
+static int tool_page(const char *status, const char *body)
+{
+	int n = snprintf(tool_buf, sizeof(tool_buf),
+		"HTTP/1.0 %s\r\n"
+		"Content-Type: text/html; charset=utf-8\r\n"
+		"Cache-Control: no-store\r\n"
+		"Connection: close\r\n"
+		"\r\n"
+		"%s", status, body);
+
+	tool_len = n >= (int)sizeof(tool_buf) ? (int)sizeof(tool_buf) - 1 : n;
+
+	return tool_len;
+}
+
+static int httpd_scrub(void)
+{
+	struct mtd_info *m;
+	struct erase_info ei;
+	char body[1024], v[8];
+	u64 a;
+	int ret = 0, bad = 0, done = 0;
+
+	if (!qs_get(tool_qs, "go", v, sizeof(v)))
+		return tool_page("200 OK",
+			"<meta charset=utf-8><title>清除坏块标记</title>"
+			"<h2>清除坏块标记</h2>"
+			"<p>这会擦除<b>整片 NAND</b>，包括出厂标记的坏块，所有数据都会丢失。</p>"
+			"<p>擦完 flash 里没有 BL2、没有 UBI、没有系统，必须重新刷入。</p>"
+			"<p><a href=\"/scrub?go=1\">我已备份，确认清除</a> · "
+			"<a href=\"/\">返回</a></p>");
+
+	if (flash_running || up_active)
+		return tool_page("409 Conflict",
+			"<meta charset=utf-8><p>设备正忙（写入或上传中），稍后再试。</p>");
+
+	m = flash_master();
+	if (!m)
+		return tool_page("404 Not Found",
+			"<meta charset=utf-8><p>没有找到整片闪存设备。</p>");
+
+	memset(&ei, 0, sizeof(ei));
+	ei.mtd = m;
+	ei.len = m->erasesize;
+	ei.scrub = 1;
+
+	printf("httpd: NAND scrub on %s (%llu bytes)\n",
+	       m->name, (unsigned long long)m->size);
+
+	for (a = 0; a < m->size; a += m->erasesize) {
+		ei.addr = a;
+		ret = mtd_block_isbad(m, a);
+		if (ret < 0)
+			break;
+		if (ret > 0)
+			bad++;
+		ret = mtd_erase(m, &ei);
+		if (ret)
+			break;
+		done++;
+	}
+
+	printf("httpd: NAND scrub %s after %d blocks (%d bad)\n",
+	       ret ? "failed" : "done", done, bad);
+
+	snprintf(body, sizeof(body),
+		"<meta charset=utf-8><title>清除坏块标记</title>"
+		"<h2>%s</h2><p>已擦除 %d 个擦除块，其中 %d 个原为坏块。</p>"
+		"%s<p>flash 现在是空的，必须重新刷入 BL2 和 fip。</p>"
+		"<p><a href=\"/\">返回</a></p>",
+		ret ? "清除失败" : "清除完成", done, bad,
+		ret ? "<p>中途出错，详见串口日志。</p>" : "");
+
+	return tool_page(ret ? "500 Internal Server Error" : "200 OK", body);
+}
+
+static int httpd_cmd(void)
+{
+	char c[200], esc[4200], esc2[400];
+	struct membuf copy;
+	int n = 0, len, i, saved;
+	char *data;
+
+	if (!qs_get(tool_qs, "x", c, sizeof(c)))
+		return tool_page("200 OK",
+			"<meta charset=utf-8><title>命令控制台</title>"
+			"<h2>命令控制台</h2>"
+			"<form action=\"/cmd\" method=get>"
+			"<input name=x size=60 placeholder=\"ubi info l\"> "
+			"<button>执行</button></form>"
+			"<p><a href=\"/\">返回</a></p>");
+
+	tool_unescape(c);
+
+	if (flash_running || up_active)
+		return tool_page("409 Conflict",
+			"<meta charset=utf-8><p>设备正忙（写入或上传中），稍后再试。</p>");
+
+	/* Drop what the record already holds, so the reply is this run. */
+	copy = *(struct membuf *)&gd->console_out;
+	while (membuf_getraw(&copy, 1 << 20, true, &data) > 0)
+		;
+
+	printf("\nhttpd: run \"%s\"\n", c);
+	saved = run_command(c, 0);
+
+	copy = *(struct membuf *)&gd->console_out;
+	for (i = 0; i < 2; i++) {
+		len = membuf_getraw(&copy, sizeof(tool_buf) - n - 1, true, &data);
+		if (len <= 0)
+			break;
+		memcpy(tool_buf + n, data, len);
+		n += len;
+	}
+	tool_buf[n] = '\0';
+
+	tool_escape(esc, sizeof(esc), tool_buf);
+	tool_escape(esc2, sizeof(esc2), c);
+
+	snprintf(tool_buf, sizeof(tool_buf),
+		"<meta charset=utf-8><title>命令控制台</title>"
+		"<h2>命令控制台</h2>"
+		"<form action=\"/cmd\" method=get>"
+		"<input name=x size=60 value=\"%s\"> <button>执行</button></form>"
+		"<p>退出码 %d</p><pre>%s</pre>"
+		"<p><a href=\"/\">返回</a></p>",
+		esc2, saved, esc);
+
+	return tool_page("200 OK", tool_buf);
+}
+
 /* Header first, then the window; a miss refills it and comes back. */
 static int dump_tx(u32 off, void *buf, int maxlen)
 {
@@ -8431,6 +8623,28 @@ static void *httpd_classify_get(const char *req, u32 rx_bytes)
 
 		return CONN_DUMP;
 	}
+	if (plen == 5 && !memcmp(path, "/scrub", 5)) {
+		int k = qlen;
+
+		if (k > (int)sizeof(tool_qs) - 1)
+			k = sizeof(tool_qs) - 1;
+		if (k > 0)
+			memcpy(tool_qs, q + 1, k);
+		tool_qs[k > 0 ? k : 0] = '\0';
+
+		return CONN_SCRUB;
+	}
+	if (plen == 4 && !memcmp(path, "/cmd", 4)) {
+		int k = qlen;
+
+		if (k > (int)sizeof(tool_qs) - 1)
+			k = sizeof(tool_qs) - 1;
+		if (k > 0)
+			memcpy(tool_qs, q + 1, k);
+		tool_qs[k > 0 ? k : 0] = '\0';
+
+		return CONN_CMD;
+	}
 
 	return CONN_GET;
 }
@@ -8548,7 +8762,8 @@ static void httpd_on_rcv_nxt_update(struct tcp_stream *tcp, u32 rx_bytes)
 			     cls == CONN_NETMODE || cls == CONN_REBOOT ||
 			     cls == CONN_BOOT || cls == CONN_WIPECFG ||
 			     cls == CONN_DHCPGW || cls == CONN_SFMT ||
-			     cls == CONN_UBIFORCE)) {
+			     cls == CONN_UBIFORCE || cls == CONN_SCRUB ||
+			     cls == CONN_CMD)) {
 				tcp->priv = CONN_WRBUSY;
 
 				return;
@@ -8596,6 +8811,10 @@ static void httpd_on_rcv_nxt_update(struct tcp_stream *tcp, u32 rx_bytes)
 				netmode_len = httpd_netmode();
 			else if (cls == CONN_DUMPINFO)
 				dumpinfo_len = httpd_dumpinfo();
+			else if (cls == CONN_SCRUB)
+				tool_len = httpd_scrub();
+			else if (cls == CONN_CMD)
+				tool_len = httpd_cmd();
 #if IS_ENABLED(CONFIG_NAND_AIROHA_EN7581)
 			else if (cls == CONN_SFMT)
 				sfmt_len = httpd_sfmt();
@@ -8717,6 +8936,9 @@ static const char *httpd_response(struct tcp_stream *tcp, int *len)
 	} else if (tcp->priv == CONN_DUMPINFO) {
 		*len = dumpinfo_len;
 		return dumpinfo_buf;
+	} else if (tcp->priv == CONN_SCRUB || tcp->priv == CONN_CMD) {
+		*len = tool_len;
+		return tool_buf;
 #if IS_ENABLED(CONFIG_NAND_AIROHA_EN7581)
 	} else if (tcp->priv == CONN_SFMT) {
 		*len = sfmt_len;
