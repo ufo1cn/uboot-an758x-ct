@@ -1,0 +1,86 @@
+diff --git a/arch/arm/mach-airoha/Makefile b/arch/arm/mach-airoha/Makefile
+index b1129671..a1535dfe 100644
+--- a/arch/arm/mach-airoha/Makefile
++++ b/arch/arm/mach-airoha/Makefile
+@@ -3,6 +3,7 @@
+ obj-y	+= cpu.o
+ obj-y	+= bootmenu-refresh.o
+ obj-y	+= ramboot.o
++obj-y	+= web-boot-flag.o
+ obj-$(CONFIG_AIROHA_HTTP_RECOVERY) += recovery-button.o
+ 
+ obj-$(CONFIG_TARGET_EN7523) += en7523/
+diff --git a/arch/arm/mach-airoha/web-boot-flag.c b/arch/arm/mach-airoha/web-boot-flag.c
+new file mode 100644
+index 00000000..0f3b1109
+--- /dev/null
++++ b/arch/arm/mach-airoha/web-boot-flag.c
+@@ -0,0 +1,32 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * The FIP BL33 is running from may have come in over XMODEM rather than from
++ * the flash. BL2 marks that case in SCREG_WR0; honour it by going straight to
++ * the web recovery UI, because booting the shell or Linux from a RAM-only
++ * image just hides the problem until the next power cycle.
++ */
++#include <command.h>
++#include <event.h>
++#include <linker_lists.h>
++#include <stdio.h>
++#include <asm/io.h>
++
++#define AN7581_SCREG_WR0	0x1fb00280
++#define AN7581_WEB_BOOT_MAGIC	0x57454231	/* "WEB1" */
++
++static int web_boot_flag_check(void)
++{
++	if (readl(AN7581_SCREG_WR0) != AN7581_WEB_BOOT_MAGIC)
++		return 0;
++
++	/* Clear it first so a reset initiated from the web UI boots normally. */
++	writel(0, AN7581_SCREG_WR0);
++
++	puts("XMODEM FIP: entering web recovery\n");
++	if (run_command("httpd", 0))
++		printf("HTTP recovery failed\n");
++
++	return 0;
++}
++
++EVENT_SPY_SIMPLE(EVT_POST_PREBOOT, web_boot_flag_check);
+diff --git a/tf-a/plat/ecnt/en7523/ecnt_bl2_setup.c b/tf-a/plat/ecnt/en7523/ecnt_bl2_setup.c
+index 9ffec5c9..b6f647e9 100644
+--- a/tf-a/plat/ecnt/en7523/ecnt_bl2_setup.c
++++ b/tf-a/plat/ecnt/en7523/ecnt_bl2_setup.c
+@@ -34,6 +34,14 @@ static meminfo_t bl2_el3_tzram_layout;
+ static console_t console;
+ static hw_trap_t hw_trap;
+ 
++/*
++ * SCREG_WR0 is not used anywhere else in this tree. BL2 stamps it when the
++ * FIP it is about to boot arrived over XMODEM, so BL33 can tell "this image
++ * only exists in RAM" apart from "this image is what the flash holds".
++ */
++#define ECNT_SCREG_WEB_BOOT	(IO_PHYS + 0xFB00280)
++#define ECNT_WEB_BOOT_MAGIC	0x57454231	/* "WEB1" */
++
+ unsigned int bl31_base_addr = BL31_BASE;
+ unsigned int rst_vector_base_addr = RVBADDRESS_CPU0;
+ 
+@@ -289,6 +297,7 @@ int fip_image_xmodem_load(void *loadaddr, int max_size)
+ 		len = XModemReceive(&console, max_size, loadaddr);
+ 		if (len > 0 && plat_check_header(loadaddr) != 0) {
+ 			NOTICE("Received FIP: %d bytes\n", len);
++			mmio_write_32(ECNT_SCREG_WEB_BOOT, ECNT_WEB_BOOT_MAGIC);
+ 			return len;
+ 		}
+ 
+@@ -459,6 +468,8 @@ void bl2_platform_setup(void)
+ 	FLASH_INIT_T flash_status;
+ 
+ 	hw_trap_init();
++	/* Only the XMODEM path sets this again; drop any stale stamp first. */
++	mmio_write_32(ECNT_SCREG_WEB_BOOT, 0);
+ 	flash_status = flash_init(&hw_trap);
+ 	if (flash_status != FLASH_INIT_SUCCESS)
+ 		ERROR("BL23 storage setup failed: status=%d\n", flash_status);
